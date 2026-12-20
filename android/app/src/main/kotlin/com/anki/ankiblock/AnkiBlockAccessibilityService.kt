@@ -47,6 +47,9 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
          */
         private const val GATE_DISMISS_DEBOUNCE_MS = 300L
 
+        /** Re-check delay when a blocked app's window appears over AnkiDroid. */
+        private const val GATE_RECHECK_DELAY_MS = 800L
+
         /** Windows from these packages never count as "the user switched app". */
         private val TRANSIENT_PACKAGES = setOf(
             "com.android.systemui",
@@ -283,6 +286,7 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
         cancelUnlockExpiryCheck()
         cancelUrlCheck()
         cancelDeferredGateDismiss()
+        gateRecheckRunnable?.let { handler.removeCallbacks(it) }
         UnlockNotificationManager.clear(this)
         stopStudyTracking()
         overlayManager.dismiss()
@@ -445,6 +449,55 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
             checkPassiveStudy(foreground)
             if (foreground != AppMonitorService.ANKIDROID_PACKAGE) {
                 maybeStopStudyTracking()
+            }
+        }
+        maybeGrantBoutUnlock()
+    }
+
+    /**
+     * Earn the temporary unlock the moment [AppMonitorService.unlockGoal] cards
+     * are studied — from the AnkiBlock home screen (practice session) or plain
+     * AnkiDroid — not lazily the next time a blocked app is opened.
+     *
+     * Previously the bout only paid out inside [AppMonitorService.tryUnlockFromRecentBout],
+     * i.e. if a blocked app was opened within [AppMonitorService.STUDY_BOUT_IDLE_GAP_MS]
+     * of the last answer. Studying 10 cards and then pausing > 5 min (or a
+     * blocked app popping up later) showed the gate again as if nothing was
+     * studied, and the configured unlock length was never granted.
+     *
+     * Gate-launched sessions finalize (and consume the bout) on their own.
+     */
+    private fun maybeGrantBoutUnlock() {
+        val delegatedPkg = prefs.getString(AppMonitorService.KEY_DELEGATED_PKG, null)
+        if (!delegatedPkg.isNullOrBlank() && delegatedPkg != AppMonitorService.PRACTICE_PACKAGE) {
+            return
+        }
+        if (!AppMonitorService.isBlockingEnabled(this)) return
+        val goal = AppMonitorService.unlockGoal(prefs)
+        val bout = AppMonitorService.peekStudyBoutCount(prefs)
+        if (bout < goal) return
+        if (isBlockingGoalComplete()) {
+            // Daily freedom already open — nothing to unlock.
+            AppMonitorService.consumeStudyBout(prefs)
+            return
+        }
+        Log.i(TAG, "study bout reached goal ($bout/$goal) — granting temporary unlock")
+        AppMonitorService.consumeStudyBout(prefs)
+        AppMonitorService.grantTempUnlock(this)
+        GateStats.recordUnlockEarned(this)
+        onTemporaryUnlock()
+        val minutes = prefs.getLong(
+            AppMonitorService.KEY_UNLOCK_DURATION_MS,
+            AppMonitorService.DEFAULT_UNLOCK_DURATION_MS,
+        ) / 60_000L
+        handler.post {
+            try {
+                android.widget.Toast.makeText(
+                    this,
+                    "AnkiBlock: $bout cards done — apps unlocked for $minutes min",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            } catch (_: Throwable) {
             }
         }
     }
@@ -934,7 +987,7 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun checkBlockedAppGate(pkg: String) {
+    private fun checkBlockedAppGate(pkg: String, isRecheck: Boolean = false) {
         if (gateOverlay.isShowingFor(pkg)) return
         if (!AppMonitorService.isBlockingEnabled(this)) return
 
@@ -947,6 +1000,21 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
         val remaining = AppMonitorService.unlockRemainingMs(prefs)
         if (remaining > 0L) {
             scheduleUnlockExpiryCheck(remaining)
+            return
+        }
+
+        // A blocked app can raise a window (popup notification, bubble, call
+        // UI) on top of AnkiDroid without the user switching to it. Don't
+        // throw the full-screen gate over the reviewer mid-answer for that;
+        // re-check shortly so a real switch (focus can lag the event) still
+        // gets gated.
+        if (activeAppPackage() == AppMonitorService.ANKIDROID_PACKAGE) {
+            if (!isRecheck) {
+                Log.i(TAG, "deferring gate for $pkg — AnkiDroid still has the active window")
+                scheduleGateRecheck(pkg)
+            } else {
+                Log.i(TAG, "skipped gate for $pkg — popup over AnkiDroid")
+            }
             return
         }
 
@@ -963,6 +1031,44 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
         }
 
         showGate(pkg, displayName, website = false)
+    }
+
+    private var gateRecheckRunnable: Runnable? = null
+
+    private fun scheduleGateRecheck(pkg: String) {
+        gateRecheckRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable {
+            gateRecheckRunnable = null
+            // Only gate if the user actually ended up in the blocked app.
+            val active = activeAppPackage()
+            if (active != pkg && !(active == null && currentForegroundPackage == pkg)) {
+                if (active == AppMonitorService.ANKIDROID_PACKAGE) {
+                    Log.i(TAG, "skipped gate for $pkg — popup over AnkiDroid")
+                }
+                return@Runnable
+            }
+            try {
+                checkBlockedAppGate(pkg, isRecheck = true)
+            } catch (e: Throwable) {
+                Log.w(TAG, "gate recheck failed", e)
+            }
+        }
+        gateRecheckRunnable = r
+        handler.postDelayed(r, GATE_RECHECK_DELAY_MS)
+    }
+
+    /** Package owning the active/focused application window, if known. */
+    private fun activeAppPackage(): String? {
+        return try {
+            val active = windows?.firstOrNull {
+                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    (it.isActive || it.isFocused)
+            }
+            active?.root?.packageName?.toString()
+                ?: rootInActiveWindow?.packageName?.toString()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun shouldGateUnsupportedBrowser(pkg: String): Boolean {
