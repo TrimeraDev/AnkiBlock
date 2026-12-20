@@ -169,6 +169,10 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
         repairPassiveMergeState()
         ensureStudyDayRollover()
         GateDiagnostics.recordMonitorRestart(this)
+        GateDiagnostics.trail(
+            this,
+            "SERVICE connected, unlockLeft=${AppMonitorService.unlockRemainingMs(prefs) / 1000}s",
+        )
         UnlockNotificationManager.ensureChannels(this)
         UnlockNotificationManager.sync(this)
         // Re-arm expiry + notifs after a service/process restart mid-unlock.
@@ -539,6 +543,7 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
         if (!AppMonitorService.isUnlocked(prefs)) {
             prefs.edit().remove(AppMonitorService.KEY_UNLOCK_UNTIL).apply()
         }
+        GateDiagnostics.trail(this, "DAY rollover $stored -> $today")
     }
 
     fun showUnlockOverlay(
@@ -943,6 +948,7 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
         completed: Int,
     ) {
         Log.i(TAG, "session complete — $completed cards for $appName")
+        GateDiagnostics.trail(this, "SESSION complete $completed cards for $pkg")
         keyTrackers.clear()
         val isPractice = pkg == AppMonitorService.PRACTICE_PACKAGE
         if (!isPractice) {
@@ -1198,6 +1204,7 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
                 return@Runnable
             }
             prefs.edit().remove(AppMonitorService.KEY_UNLOCK_UNTIL).apply()
+            GateDiagnostics.trail(this@AnkiBlockAccessibilityService, "UNLOCK expired")
             UnlockNotificationManager.clear(this@AnkiBlockAccessibilityService)
             if (!AppMonitorService.isBlockingEnabled(this) || isBlockingGoalComplete()) {
                 return@Runnable
@@ -1292,6 +1299,13 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
     private fun showGate(pkg: String, displayName: String, website: Boolean = false) {
         cancelDeferredGateDismiss()
         Log.i(TAG, "showGate $displayName ($pkg) website=$website")
+        GateDiagnostics.trail(
+            this,
+            "GATE $pkg website=$website unlockLeft=" +
+                "${AppMonitorService.unlockRemainingMs(prefs) / 1000}s " +
+                "bout=${AppMonitorService.peekStudyBoutCount(prefs)} " +
+                "session=${prefs.getString(AppMonitorService.KEY_DELEGATED_PKG, "-")}",
+        )
         gateOverlay.show(pkg, displayName, website)
     }
 }

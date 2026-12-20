@@ -14,6 +14,24 @@ object GateDiagnostics {
     private const val KEY_MONITOR_RESTARTS = "monitor_restarts"
     private const val KEY_LAST_ERROR = "last_error"
     private const val KEY_ERROR_COUNT = "error_count"
+    private const val KEY_TRAIL = "event_trail"
+    private const val TRAIL_MAX = 25
+
+    /**
+     * Short rolling log of unlock grants / clears and gate shows, so a report
+     * can explain "why did the gate appear while I was unlocked".
+     */
+    @Synchronized
+    fun trail(context: Context, message: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+            .format(java.util.Date())
+        val lines = (prefs.getString(KEY_TRAIL, "") ?: "")
+            .split("\n")
+            .filter { it.isNotBlank() }
+            .takeLast(TRAIL_MAX - 1) + "$ts $message"
+        prefs.edit().putString(KEY_TRAIL, lines.joinToString("\n")).apply()
+    }
 
     fun recordGateShown(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -159,6 +177,7 @@ object GateDiagnostics {
             "gateShownCount" to prefs.getInt(KEY_GATE_SHOWN_COUNT, 0),
             "errorCount" to prefs.getInt(KEY_ERROR_COUNT, 0),
             "lastError" to (prefs.getString(KEY_LAST_ERROR, "") ?: ""),
+            "eventTrail" to (prefs.getString(KEY_TRAIL, "") ?: ""),
         )
 
         out["delegatedSessionActive"] = delegated != null

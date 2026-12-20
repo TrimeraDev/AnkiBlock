@@ -206,6 +206,7 @@ object UnlockNotificationManager {
             return
         }
         prefs.edit().remove(AppMonitorService.KEY_UNLOCK_UNTIL).apply()
+        GateDiagnostics.trail(context, "UNLOCK expired (alarm)")
         clear(context)
         clearProgress(context)
         AppMonitorService.engine?.onUnlockWindowExpired()
