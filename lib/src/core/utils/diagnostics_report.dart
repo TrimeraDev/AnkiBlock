@@ -229,6 +229,12 @@ String formatDiagnosticsReport(DiagnosticsInputs input) {
       'Last native error: ${d['lastError']}',
     if (input.lastCrash != null && input.lastCrash!.isNotEmpty)
       'Last Flutter error: ${input.lastCrash!.replaceAll('\n', ' | ')}',
+    '',
+    '--- Recent unlock / gate events ---',
+    if ((d['eventTrail'] as String?)?.isNotEmpty == true)
+      d['eventTrail'] as String
+    else
+      '(none)',
   ];
 
   return lines.join('\n');

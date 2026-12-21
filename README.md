@@ -16,6 +16,12 @@ AnkiBlock is a non-commercial open-source project published by Simon & Vincent U
 - Block websites in supported browsers (domains and paths, optional regex)
 - Connect to AnkiDroid via its public ContentProvider API
 - Set cards required per unlock, daily goals, and unlock duration
+
+### How unlocking works
+
+- **Temporary unlock:** study the configured number of cards (default 10) — from the gate, the AnkiBlock home screen, or directly in AnkiDroid — and every blocked app and site opens for the configured unlock length. "Again" answers don't count.
+- **One unlock at a time:** cards studied while an unlock is running don't extend or restart it and don't count toward the next one. When it ends, everything locks again until you study another batch.
+- **Daily freedom:** once the daily goal is met (a card count, or learning & reviews cleared), nothing is blocked. In "clear learning & reviews" mode this lasts while the queue stays empty — cards that come due later the same day bring the gate back.
 - Choose which AnkiDroid decks count toward your queue
 - Track daily stats on-device — no account, no cloud backend
 

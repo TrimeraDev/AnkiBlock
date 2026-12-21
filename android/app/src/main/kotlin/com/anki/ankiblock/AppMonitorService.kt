@@ -179,6 +179,10 @@ object AppMonitorService {
     fun grantTempUnlock(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         grantUnlockFor(prefs, prefs.getLong(KEY_UNLOCK_DURATION_MS, DEFAULT_UNLOCK_DURATION_MS))
+        GateDiagnostics.trail(
+            context,
+            "UNLOCK earned, ${unlockRemainingMs(prefs) / 1000}s left",
+        )
         UnlockNotificationManager.sync(context)
     }
 
@@ -186,6 +190,10 @@ object AppMonitorService {
     fun grantBypass(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         grantUnlockFor(prefs, prefs.getInt(KEY_BYPASS_SECONDS, DEFAULT_BYPASS_SECONDS) * 1000L)
+        GateDiagnostics.trail(
+            context,
+            "UNLOCK bypass, ${unlockRemainingMs(prefs) / 1000}s left",
+        )
         UnlockNotificationManager.sync(context)
     }
 

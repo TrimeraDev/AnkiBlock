@@ -33,9 +33,6 @@ object UnlockNotificationManager {
     private const val ID_WARNING = 7102
 
     const val WARNING_LEAD_MS = 60_000L
-    private const val TICK_SLOW_MS = 15_000L
-    private const val TICK_FAST_MS = 1_000L
-    private const val FAST_THRESHOLD_MS = 2 * 60_000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tickRunnable: Runnable? = null
@@ -206,42 +203,39 @@ object UnlockNotificationManager {
             return
         }
         prefs.edit().remove(AppMonitorService.KEY_UNLOCK_UNTIL).apply()
+        GateDiagnostics.trail(context, "UNLOCK expired (alarm)")
         clear(context)
         clearProgress(context)
         AppMonitorService.engine?.onUnlockWindowExpired()
         Log.i(TAG, "expiry alarm — unlock cleared, re-gate requested")
     }
 
+    /**
+     * The shade timer counts down by itself (chronometer), so no periodic
+     * re-posts are needed. One callback removes it when the window ends, in
+     * case the expiry path (Handler or alarm) didn't already.
+     */
     private fun scheduleTick(context: Context) {
         cancelTick()
         val appCtx = context.applicationContext
-        val r = object : Runnable {
-            override fun run() {
-                tickRunnable = null
-                val prefs = appCtx.getSharedPreferences(
-                    AppMonitorService.PREFS,
-                    Context.MODE_PRIVATE,
-                )
-                val remaining = AppMonitorService.unlockRemainingMs(prefs)
-                if (remaining <= 0L ||
-                    !prefs.getBoolean(AppMonitorService.KEY_UNLOCK_TIMER_NOTIF, true)
-                ) {
-                    cancelStatus(appCtx)
-                    return
-                }
-                if (!canPost(appCtx)) return
-                postStatus(appCtx, remaining)
-                val delay = if (remaining <= FAST_THRESHOLD_MS) TICK_FAST_MS else TICK_SLOW_MS
-                tickRunnable = this
-                mainHandler.postDelayed(this, delay)
+        val remaining = AppMonitorService.unlockRemainingMs(
+            appCtx.getSharedPreferences(AppMonitorService.PREFS, Context.MODE_PRIVATE),
+        )
+        val r = Runnable {
+            tickRunnable = null
+            val prefs = appCtx.getSharedPreferences(
+                AppMonitorService.PREFS,
+                Context.MODE_PRIVATE,
+            )
+            if (AppMonitorService.unlockRemainingMs(prefs) <= 0L) {
+                cancelStatus(appCtx)
+            } else {
+                // Window was extended — re-post with the new end time.
+                sync(appCtx)
             }
         }
         tickRunnable = r
-        val remaining = AppMonitorService.unlockRemainingMs(
-            context.getSharedPreferences(AppMonitorService.PREFS, Context.MODE_PRIVATE),
-        )
-        val delay = if (remaining <= FAST_THRESHOLD_MS) TICK_FAST_MS else TICK_SLOW_MS
-        mainHandler.postDelayed(r, delay)
+        mainHandler.postDelayed(r, remaining + 500L)
     }
 
     private fun cancelTick() {
@@ -280,12 +274,21 @@ object UnlockNotificationManager {
 
     private fun postStatus(context: Context, remainingMs: Long) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        val text = "Unlocked · ${formatRemaining(remainingMs)} left"
+        val until = System.currentTimeMillis() + remainingMs
+        val endsAt = android.text.format.DateFormat.getTimeFormat(context)
+            .format(java.util.Date(until))
+        val text = "Unlocked until $endsAt"
         val notif = NotificationCompat.Builder(context, CHANNEL_STATUS)
             .setSmallIcon(R.drawable.ic_stat_unlocked)
             .setContentTitle("AnkiBlock")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            // System-driven countdown (mm:ss), ticks every second on its own.
+            .setWhen(until)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setTimeoutAfter(remainingMs + 1_000L)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -293,7 +296,6 @@ object UnlockNotificationManager {
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppPendingIntent(context))
-            .setShowWhen(false)
             .build()
         try {
             nm.notify(ID_STATUS, notif)

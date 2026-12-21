@@ -42,8 +42,16 @@ class CompletionOverlayManager(private val service: AccessibilityService) {
             )
             view.findViewById<TextView>(R.id.completion_title).text =
                 "You've studied $cardsCompleted cards!"
+            val prefs = service.getSharedPreferences(
+                AppMonitorService.PREFS,
+                android.content.Context.MODE_PRIVATE,
+            )
+            val minutesLeft =
+                ((AppMonitorService.unlockRemainingMs(prefs) + 59_999L) / 60_000L)
+            val window = if (minutesLeft > 0) "for $minutesLeft min" else "for a bit"
             view.findViewById<TextView>(R.id.completion_subtitle).text =
-                "All blocked apps and sites are unlocked for a bit. Open $appName or keep studying."
+                "All blocked apps and sites are unlocked $window. " +
+                    "Open $appName or keep studying — extra cards won't extend the timer."
 
             view.findViewById<Button>(R.id.btn_open_app).apply {
                 text = "Open $appName"
