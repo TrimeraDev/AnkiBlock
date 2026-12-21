@@ -470,6 +470,10 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
      * studied, and the configured unlock length was never granted.
      *
      * Gate-launched sessions finalize (and consume the bout) on their own.
+     *
+     * One unlock at a time: cards studied while an unlock is running don't
+     * restart or extend it and don't count toward the next one, so a long
+     * study session can't be banked into hours of unlocked time.
      */
     private fun maybeGrantBoutUnlock() {
         val delegatedPkg = prefs.getString(AppMonitorService.KEY_DELEGATED_PKG, null)
@@ -477,6 +481,12 @@ class AnkiBlockAccessibilityService : AccessibilityService() {
             return
         }
         if (!AppMonitorService.isBlockingEnabled(this)) return
+        if (AppMonitorService.isUnlocked(prefs)) {
+            // Already unlocked ("Keep studying"): extra cards don't restart
+            // the window, re-announce it, or bank toward the next unlock.
+            AppMonitorService.consumeStudyBout(prefs)
+            return
+        }
         val goal = AppMonitorService.unlockGoal(prefs)
         val bout = AppMonitorService.peekStudyBoutCount(prefs)
         if (bout < goal) return

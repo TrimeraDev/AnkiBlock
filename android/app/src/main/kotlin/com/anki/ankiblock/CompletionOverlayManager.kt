@@ -51,7 +51,7 @@ class CompletionOverlayManager(private val service: AccessibilityService) {
             val window = if (minutesLeft > 0) "for $minutesLeft min" else "for a bit"
             view.findViewById<TextView>(R.id.completion_subtitle).text =
                 "All blocked apps and sites are unlocked $window. " +
-                    "Open $appName or keep studying — the timer keeps running."
+                    "Open $appName or keep studying — extra cards won't extend the timer."
 
             view.findViewById<Button>(R.id.btn_open_app).apply {
                 text = "Open $appName"
